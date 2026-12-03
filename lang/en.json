@@ -1,0 +1,39 @@
+{
+  "SHIP_WHEEL": {
+    "Controls": {
+      "OpenWheel": "Open ship wheel"
+    },
+    "Notifications": {
+      "OtherPilot": "Another pilot is at the wheel",
+      "LockFailed": "Couldn't take control of the wheel",
+      "SelectToken": "Select the token the wheel should rotate"
+    },
+    "Odometer": {
+      "Tooltip": "Wheel mileage. Click to see the helmsmen leaderboard",
+      "Distance": "{value} {unit}"
+    },
+    "Leaderboard": {
+      "Title": "Helmsmen's logbook",
+      "Empty": "Nobody has turned the wheel yet"
+    },
+    "Units": {
+      "m": "m",
+      "km": "km",
+      "ft": "ft",
+      "mi": "mi"
+    },
+    "Settings": {
+      "WheelDiameter": {
+        "Name": "Wheel diameter (m)",
+        "Hint": "Used to convert wheel turns into distance. A real ship's wheel is about 1 m across."
+      },
+      "UnitSystem": {
+        "Name": "Mileage units",
+        "Hint": "\"Auto\" follows the game system's unit settings (for example, the D&D 5e metric setting).",
+        "Auto": "Auto (follow Foundry settings)",
+        "Metric": "Metric: m, km",
+        "Imperial": "Imperial: feet, miles"
+      }
+    }
+  }
+}
