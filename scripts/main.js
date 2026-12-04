@@ -143,11 +143,15 @@ const remoteRotations = new Map();
 let remoteAnimationFrame = null;
 
 Hooks.once("init", () => {
+    // В настройках указываем ключи перевода, а не готовый текст. На этапе init
+    // файлы перевода ещё могут быть не загружены, а окно настроек Foundry само
+    // переводит name, hint и choices в момент показа.
+
     // Диаметр общий для всего мира, поэтому соревнование честное: у всех
     // игроков градусы переводятся в километры по одной и той же формуле.
     game.settings.register(MODULE_ID, "wheelDiameter", {
-        name: "Диаметр штурвала (м)",
-        hint: "Используется для пересчёта оборотов в километры. Настоящий корабельный штурвал — около 1 м.",
+        name: "SHIP_WHEEL.Settings.WheelDiameter.Name",
+        hint: "SHIP_WHEEL.Settings.WheelDiameter.Hint",
         scope: "world",
         config: true,
         type: Number,
@@ -160,15 +164,15 @@ Hooks.once("init", () => {
     // способ показа, сам пробег хранится в градусах и от неё не зависит.
     // По умолчанию модуль сам определяет систему по настройкам Foundry.
     game.settings.register(MODULE_ID, "unitSystem", {
-        name: "Единицы пробега",
-        hint: "«Авто» берёт систему единиц из настроек игровой системы (например, метрическую настройку D&D 5e).",
+        name: "SHIP_WHEEL.Settings.UnitSystem.Name",
+        hint: "SHIP_WHEEL.Settings.UnitSystem.Hint",
         scope: "client",
         config: true,
         type: String,
         choices: {
-            auto: "Авто (по настройкам Foundry)",
-            metric: "Метрические: м, км",
-            imperial: "Имперские: футы, мили"
+            auto: "SHIP_WHEEL.Settings.UnitSystem.Auto",
+            metric: "SHIP_WHEEL.Settings.UnitSystem.Metric",
+            imperial: "SHIP_WHEEL.Settings.UnitSystem.Imperial"
         },
         default: "auto",
         onChange: () => renderOdometer()
@@ -197,7 +201,7 @@ Hooks.on("updateToken", (document, change, options, userId) => {
         const currentLock = document.getFlag(MODULE_ID, "pilotLock");
         if (isPilotLockActive(currentLock) && currentLock.userId !== game.user.id) {
             abortLocalRotationForPilotLock();
-            ui.notifications.warn("У штурвала сейчас другой пилот");
+            ui.notifications.warn(t("Notifications.OtherPilot"));
         }
     }
 
@@ -238,7 +242,7 @@ Hooks.on("getSceneControlButtons", (controls) => {
 
     tokenControls.tools[MODULE_ID] = {
         name: MODULE_ID,
-        title: "Открыть штурвал",
+        title: t("Controls.OpenWheel"),
         icon: "fas fa-dharmachakra",
         button: true,
         onClick: toggleWheel
@@ -334,7 +338,7 @@ function toggleWheel() {
         boxShadow: "0 0 4px black",
         cursor: "pointer"
     });
-    odometerElement.title = "Пробег штурвала. Нажмите, чтобы увидеть таблицу рулевых";
+    odometerElement.title = t("Odometer.Tooltip");
 
     leaderboardElement = document.createElement("div");
     Object.assign(leaderboardElement.style, {
@@ -363,17 +367,11 @@ function toggleWheel() {
         renderOdometer();
     });
 
-    // Иконка из Font Awesome, который уже встроен в Foundry: та же, что на
-    // кнопке «Открыть штурвал», и того же цвета, что текст таблички.
-    const odometerIcon = document.createElement("i");
-    odometerIcon.className = "fas fa-dharmachakra";
-    odometerIcon.style.marginRight = "6px";
-
     // Отдельный span для цифр: при обновлении меняем только его текст,
-    // а иконка и таблица лидеров остаются нетронутыми.
+    // а таблица лидеров остаётся нетронутой.
     odometerTextElement = document.createElement("span");
 
-    odometerElement.append(odometerIcon, odometerTextElement, leaderboardElement);
+    odometerElement.append(odometerTextElement, leaderboardElement);
 
     // Сначала собираем структуру элементов, затем добавляем её на страницу.
     wheelElement.append(wheelBodyElement, handleElement, resizeElement, odometerElement);
@@ -422,7 +420,7 @@ function beginRotation(event) {
     if (token) {
         const existingLock = token.document.getFlag(MODULE_ID, "pilotLock");
         if (isPilotLockActive(existingLock) && existingLock.userId !== game.user.id) {
-            ui.notifications.warn("У штурвала сейчас другой пилот");
+            ui.notifications.warn(t("Notifications.OtherPilot"));
             return;
         }
     }
@@ -446,7 +444,7 @@ function beginRotation(event) {
     lastMoveTime = performance.now();
 
     if (!activeToken && !warnedNoToken) {
-        ui.notifications.warn("Выделите токен, который должен вращаться");
+        ui.notifications.warn(t("Notifications.SelectToken"));
         warnedNoToken = true;
     } else if (activeToken) {
         warnedNoToken = false;
@@ -524,8 +522,8 @@ function handlePilotLockFailure(token, sessionId, occupiedByOtherPilot) {
 
     ui.notifications.warn(
         occupiedByOtherPilot
-            ? "У штурвала сейчас другой пилот"
-            : "Не удалось получить управление штурвалом"
+            ? t("Notifications.OtherPilot")
+            : t("Notifications.LockFailed")
     );
 }
 
@@ -1186,19 +1184,19 @@ function isImperialWorld() {
 // и сколько знаков после запятой показывать. Знаков меньше, чем больше число,
 // поэтому длина надписи остаётся примерно одинаковой: 3,1 м → 250 м → 1,25 км.
 const METRIC_STEPS = [
-    { unit: "м", factor: 1, below: 10, digits: 1 },
-    { unit: "м", factor: 1, below: 1000, digits: 0 },
-    { unit: "км", factor: 1000, below: 10, digits: 2 },
-    { unit: "км", factor: 1000, below: 100, digits: 1 },
-    { unit: "км", factor: 1000, below: Infinity, digits: 0 }
+    { unit: "m", factor: 1, below: 10, digits: 1 },
+    { unit: "m", factor: 1, below: 1000, digits: 0 },
+    { unit: "km", factor: 1000, below: 10, digits: 2 },
+    { unit: "km", factor: 1000, below: 100, digits: 1 },
+    { unit: "km", factor: 1000, below: Infinity, digits: 0 }
 ];
 
 const IMPERIAL_STEPS = [
-    { unit: "фт", factor: 0.3048, below: 10, digits: 1 },
-    { unit: "фт", factor: 0.3048, below: 5280, digits: 0 },
-    { unit: "миль", factor: 1609.344, below: 10, digits: 2 },
-    { unit: "миль", factor: 1609.344, below: 100, digits: 1 },
-    { unit: "миль", factor: 1609.344, below: Infinity, digits: 0 }
+    { unit: "ft", factor: 0.3048, below: 10, digits: 1 },
+    { unit: "ft", factor: 0.3048, below: 5280, digits: 0 },
+    { unit: "mi", factor: 1609.344, below: 10, digits: 2 },
+    { unit: "mi", factor: 1609.344, below: 100, digits: 1 },
+    { unit: "mi", factor: 1609.344, below: Infinity, digits: 0 }
 ];
 
 function formatDistance(degrees) {
@@ -1206,7 +1204,7 @@ function formatDistance(degrees) {
     const steps = isImperialWorld() ? IMPERIAL_STEPS : METRIC_STEPS;
 
     // Пустой пробег показываем просто «0 м», без «0,0».
-    if (meters <= 0) return `0 ${steps[0].unit}`;
+    if (meters <= 0) return formatWithUnit("0", steps[0].unit);
 
     // Берём первую ступень, в которую значение помещается ПОСЛЕ округления.
     // Иначе 999,7 м превратилось бы в «1000 м» вместо «1,00 км».
@@ -1222,7 +1220,18 @@ function formatDistance(degrees) {
         minimumFractionDigits: step.digits,
         maximumFractionDigits: step.digits
     });
-    return `${formatter.format(meters / step.factor)} ${step.unit}`;
+    return formatWithUnit(formatter.format(meters / step.factor), step.unit);
+}
+
+function formatWithUnit(value, unit) {
+    // В ступенях хранится не текст, а код единицы (m, km, ft, mi). Подпись
+    // берётся из файла перевода. Шаблон «{value} {unit}» тоже переводится:
+    // если в каком-то языке единица пишется перед числом или без пробела,
+    // переводчик поменяет порядок, не трогая код.
+    return game.i18n.format("SHIP_WHEEL.Odometer.Distance", {
+        value,
+        unit: t(`Units.${unit}`)
+    });
 }
 
 function renderOdometer() {
@@ -1245,13 +1254,13 @@ function renderLeaderboard() {
     leaderboardElement.replaceChildren();
 
     const title = document.createElement("div");
-    title.textContent = "Судовой журнал рулевых";
+    title.textContent = t("Leaderboard.Title");
     Object.assign(title.style, { fontWeight: "bold", marginBottom: "2px" });
     leaderboardElement.appendChild(title);
 
     if (!sailors.length) {
         const empty = document.createElement("div");
-        empty.textContent = "Штурвал ещё никто не крутил";
+        empty.textContent = t("Leaderboard.Empty");
         leaderboardElement.appendChild(empty);
         return;
     }
@@ -1340,6 +1349,13 @@ function normalizeDegreesDelta(value) {
     // Приводим разницу углов к диапазону -180…+180°, то есть выбираем
     // кратчайшее направление поворота.
     return ((value + 180) % 360 + 360) % 360 - 180;
+}
+
+function t(key) {
+    // Короткая обёртка над переводами: все ключи модуля лежат в разделе
+    // SHIP_WHEEL файлов lang/*.json, поэтому в коде пишем только хвост —
+    // t("Leaderboard.Title") вместо game.i18n.localize("SHIP_WHEEL.Leaderboard.Title").
+    return game.i18n.localize(`SHIP_WHEEL.${key}`);
 }
 
 function clamp(value, minimum, maximum) {
