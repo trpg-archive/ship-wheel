@@ -574,6 +574,9 @@ window.addEventListener("blur", () => {
     finishInteraction(true);
 });
 
+// При изменении размера окна свободного места снизу может стать меньше.
+window.addEventListener("resize", () => positionLeaderboard());
+
 function resizeWheel(event) {
     const rect = wheelElement.getBoundingClientRect();
 
@@ -592,6 +595,7 @@ function resizeWheel(event) {
     handleElement.style.width = `${wheelSize * 0.15}px`;
     handleElement.style.height = `${wheelSize * 0.15}px`;
     odometerElement.style.fontSize = `${getOdometerFontSize()}px`;
+    positionLeaderboard();
 }
 
 function rotateWheel(event) {
@@ -645,6 +649,9 @@ function dragWheel(event) {
 
     wheelElement.style.left = `${wheelX}px`;
     wheelElement.style.top = `${wheelY}px`;
+
+    // Штурвал могли подтащить к нижнему краю — таблица перевернётся вверх.
+    positionLeaderboard();
 }
 
 function finishInteraction(allowInertia) {
@@ -1262,59 +1269,60 @@ function renderLeaderboard() {
         const empty = document.createElement("div");
         empty.textContent = t("Leaderboard.Empty");
         leaderboardElement.appendChild(empty);
+        positionLeaderboard();
         return;
     }
 
     sailors.forEach(({ user, degrees }, index) => {
+        const isMe = user.id === game.user.id;
         const row = document.createElement("div");
         Object.assign(row.style, {
             display: "flex",
-            gap: "8px",
-            justifyContent: "space-between",
-            fontWeight: user.id === game.user.id ? "bold" : "normal"
+            alignItems: "center",
+            gap: "6px",
+            fontWeight: isMe ? "bold" : "normal"
         });
 
+        // Место в рейтинге — приглушённым цветом, чтобы не спорить с именем.
+        const place = document.createElement("span");
+        place.textContent = `${index + 1}.`;
+        Object.assign(place.style, { opacity: "0.6", minWidth: "1.5em", textAlign: "right" });
+
         const name = document.createElement("span");
-        // В V13 user.color — объект Color, у которого есть строковое поле css.
-        const nameColor = user.color?.css ?? String(user.color ?? "");
-        name.style.color = nameColor;
-        // Обводка контрастного цвета: тёмным именам — светлая, светлым — тёмная.
-        // Так и чёрное, и жёлтое имя читаются на тёмно-коричневой подложке.
-        name.style.textShadow = getOutlineShadow(isDarkColor(nameColor) ? "#f3dca2" : "#000");
-        name.textContent = `${index + 1}. ${user.name}`;
+        name.textContent = user.name;
+        Object.assign(name.style, {
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap"
+        });
 
         const distance = document.createElement("span");
         distance.textContent = formatDistance(degrees);
+        // marginLeft: auto прижимает пробег к правому краю строки.
+        Object.assign(distance.style, { marginLeft: "auto", paddingLeft: "12px", whiteSpace: "nowrap" });
 
-        row.append(name, distance);
+        row.append(place, name, distance);
         leaderboardElement.appendChild(row);
     });
+
+    // Высота таблицы известна только после заполнения, поэтому сторону
+    // раскрытия выбираем в самом конце.
+    positionLeaderboard();
 }
 
-function isDarkColor(cssColor) {
-    // Ожидаем hex вида #rgb или #rrggbb — именно так Foundry хранит цвет игрока.
-    // Для неизвестного формата считаем цвет тёмным: светлая обводка безопаснее.
-    let hex = String(cssColor).trim().replace(/^#/, "");
-    if (hex.length === 3) hex = [...hex].map((char) => char + char).join("");
-    if (!/^[0-9a-f]{6}$/i.test(hex)) return true;
+function positionLeaderboard() {
+    // Таблица открывается вниз, но если снизу ей не хватает места, а сверху
+    // свободнее — переворачивается вверх и закрывает собой штурвал.
+    if (!leaderboardElement || leaderboardElement.style.display === "none") return;
 
-    const [r, g, b] = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
-    // Воспринимаемая яркость: глаз сильнее всего реагирует на зелёный
-    // и слабее всего — на синий, отсюда разные коэффициенты.
-    const brightness = 0.299 * r + 0.587 * g + 0.114 * b;
-    return brightness < 0.5;
-}
+    const plate = odometerElement.getBoundingClientRect();
+    const boardHeight = leaderboardElement.offsetHeight;
+    const spaceBelow = window.innerHeight - plate.bottom;
+    const spaceAbove = plate.top;
+    const openUp = spaceBelow < boardHeight + 4 && spaceAbove > spaceBelow;
 
-function getOutlineShadow(color) {
-    // CSS не умеет обводить текст снаружи напрямую, поэтому рисуем четыре
-    // тени со сдвигом в 1px во все стороны и одну мягкую — вокруг.
-    return [
-        `-1px -1px 0 ${color}`,
-        `1px -1px 0 ${color}`,
-        `-1px 1px 0 ${color}`,
-        `1px 1px 0 ${color}`,
-        `0 0 2px ${color}`
-    ].join(", ");
+    leaderboardElement.style.top = openUp ? "auto" : "calc(100% + 4px)";
+    leaderboardElement.style.bottom = openUp ? "calc(100% + 4px)" : "auto";
 }
 
 function getOdometerFontSize() {
