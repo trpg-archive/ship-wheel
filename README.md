@@ -1,11 +1,11 @@
 # Ship Wheel
 
-An interactive ship's wheel for [Foundry VTT](https://foundryvtt.com/). Grab the wheel and turn it to rotate the selected token: smooth, with inertia and clicking sounds, synced for every player.
+An interactive ship's wheel for [Foundry VTT](https://foundryvtt.com/). Grab the wheel and turn it to rotate the selected token: smooth, with inertia and clicking sounds, and everyone at the table sees the token turn.
 
 ## Features
 
 - **Turn tokens with a wheel.** Select a token, open the wheel and turn it with the mouse, a pen or a finger. Released with a push, it keeps spinning by inertia.
-- **One pilot at a time.** While someone is at the wheel of a token, other players can't take it over. Everyone else sees the rotation live.
+- **Synced for everyone.** Each player has their own wheel. When a player turns a token with it, everyone sees the token turn live. Two players can't turn the same token at once; different tokens can be turned at the same time.
 - **Helmsman's logbook.** The wheel counts how far each player has turned it. The plaque under the wheel shows your own mileage; click it for the leaderboard of all players.
 - **Wheel skins.** Choose how the wheel looks and sounds. New skins are added without touching the code.
 - **Metric and imperial units.** Mileage is shown in metres and kilometres or in feet and miles, following your game system's settings.
