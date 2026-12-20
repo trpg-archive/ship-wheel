@@ -277,7 +277,7 @@ Hooks.on("getSceneControlButtons", (controls) => {
         title: t("Controls.OpenWheel"),
         icon: "fas fa-dharmachakra",
         button: true,
-        onClick: toggleWheel
+        onChange: () => toggleWheel()
     };
 });
 
