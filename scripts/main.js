@@ -21,6 +21,19 @@ const REMOTE_SMOOTHING_TIME = 100;
 // она автоматически перестаёт действовать через указанное время.
 const PILOT_LOCK_TIMEOUT = 10000;
 
+// Промежуточные углы поворота передаются сообщениями через сокет модуля, а не
+// изменением документа токена. Сообщение просто пересылается другим игрокам:
+// в базу мира ничего не пишется, и у клиентов не срабатывают хуки updateToken
+// Foundry, системы и других модулей. Раньше документ менялся ~13 раз в секунду
+// всё время вращения, и это сильно роняло FPS. В документ теперь пишется только
+// итоговый угол, когда штурвал остановился.
+const SOCKET_NAME = `module.${MODULE_ID}`;
+
+// Блокировку пилота нужно продлевать, пока длится вращение, иначе через
+// PILOT_LOCK_TIMEOUT её мог бы перехватить другой игрок. Продлеваем с запасом —
+// раз в несколько секунд одним коротким обновлением документа.
+const PILOT_LOCK_REFRESH_INTERVAL = 4000;
+
 // Настройки инерции. Скорость измеряется в градусах в секунду.
 // FRICTION отвечает за торможение, START — за минимальную скорость запуска,
 // STOP — за скорость, при которой движение считается завершённым.
@@ -159,6 +172,8 @@ let lastOdometerSave = 0;
 
 // Ограничитель частоты сети и очередь обновлений документа токена.
 let lastNetworkUpdate = 0;
+// Когда блокировка пилота продлевалась в последний раз.
+let lastPilotLockRefresh = 0;
 let warnedNoToken = false;
 let networkUpdateInFlight = false;
 const pendingTokenUpdates = [];
@@ -243,6 +258,27 @@ Hooks.on("updateUser", (user, change) => {
 // Промежуточный угол передаётся через флаг TokenDocument, а не через rotation.
 // Поэтому Foundry не меняет mesh параллельно с нашим интерполятором и не
 // возникает тикающего движения вперёд-назад. rotation сохраняется лишь в конце.
+// Сокет слушаем, когда игра готова: game.socket появляется не сразу.
+Hooks.once("ready", () => {
+    game.socket.on(SOCKET_NAME, onSocketMessage);
+});
+
+function onSocketMessage(message) {
+    if (message?.type !== "rotation") return;
+    if (message.sceneId !== canvas.scene?.id) return;
+    if (!Number.isFinite(message.rotation)) return;
+
+    const token = canvas.tokens.get(message.tokenId);
+    if (!token?.mesh) return;
+
+    // Принимаем углы только от того, кто сейчас держит блокировку этого токена.
+    // Запоздавшее сообщение от прошлого пилота не открутит токен назад.
+    const lock = token.document.getFlag(MODULE_ID, "pilotLock");
+    if (lock?.userId !== message.userId || lock?.sessionId !== message.sessionId) return;
+
+    applyRemoteRotation(token, message.rotation, false, true, message.sessionId);
+}
+
 Hooks.on("updateToken", (document, change, options, userId) => {
     // При почти одновременном захвате оба клиента могут успеть отправить запрос.
     // Сервер применит их последовательно; клиент, увидевший чужую подтверждённую
@@ -540,6 +576,8 @@ async function acquirePilotLockForRotation(token, sessionId) {
     }
 
     pilotLockConfirmed = true;
+    // Блокировка только что создана со свежим сроком — продлевать пока не нужно.
+    lastPilotLockRefresh = performance.now();
     if (pilotLockRequestSessionId === sessionId) pilotLockRequestSessionId = null;
 
     // Короткий жест мог закончиться до ответа сервера. В этом случае завершаем
@@ -856,17 +894,35 @@ function persistFinalRotation(token, rotation, sessionId = rotationSessionId) {
 }
 
 function broadcastRotation(token, rotation, final, sessionId) {
-    const now = performance.now();
+    // Итоговый угол сохраняется в документ токена всегда и сразу.
+    if (final) {
+        queueTokenDocumentUpdate(token, rotation, true, sessionId);
+        return;
+    }
 
-    // Финал отправляется всегда. Промежуточные значения ограничиваются по
-    // времени, чтобы не создавать десятки сетевых запросов каждый кадр.
-    if (!final && now - lastNetworkUpdate < NETWORK_UPDATE_DELAY) return;
+    // Промежуточные углы ограничиваем по времени: чаще не нужно, остальные
+    // клиенты всё равно плавно доводят картинку между сообщениями.
+    const now = performance.now();
+    if (now - lastNetworkUpdate < NETWORK_UPDATE_DELAY) return;
     lastNetworkUpdate = now;
 
-    // Одновременно выполняется только одно обновление документа. Если за это
-    // время угол изменился несколько раз, в очередь попадёт только самый свежий.
-    // Это не позволяет запоздавшему старому ответу открутить токен назад.
-    queueTokenDocumentUpdate(token, rotation, final, sessionId);
+    // Сообщение через сокет: другие игроки видят поворот вживую, а документ
+    // токена не меняется. Себе сокет сообщение не присылает.
+    game.socket.emit(SOCKET_NAME, {
+        type: "rotation",
+        sceneId: token.document.parent?.id,
+        tokenId: token.id,
+        rotation,
+        sessionId,
+        userId: game.user.id
+    });
+
+    // Раз в несколько секунд продлеваем блокировку пилота — это единственное
+    // изменение документа за время вращения.
+    if (now - lastPilotLockRefresh >= PILOT_LOCK_REFRESH_INTERVAL) {
+        lastPilotLockRefresh = now;
+        queueTokenDocumentUpdate(token, rotation, false, sessionId);
+    }
 }
 
 function queueTokenDocumentUpdate(token, rotation, final, sessionId) {
@@ -920,19 +976,17 @@ async function flushTokenDocumentUpdate() {
             currentLock?.sessionId !== update.sessionId
         ) return;
 
-        // Во время движения передаём угол через служебный flag. Он синхронизируется
-        // Foundry, но сам по себе не поворачивает изображение токена.
-        // В финале очищаем liveRotation и сохраняем настоящий rotation.
+        // В финале сохраняем настоящий rotation. Промежуточное обновление
+        // теперь нужно только для продления блокировки (сам угол идёт через
+        // сокет), поэтому в нём, кроме срока блокировки, ничего не меняется.
+        // liveRotation очищаем на случай, если его оставила старая версия модуля.
         const changes = update.final
             ? {
                 rotation: normalizeDegrees(update.rotation),
                 [`flags.${MODULE_ID}.liveRotation`]: null,
                 [`flags.${MODULE_ID}.sessionId`]: update.sessionId
             }
-            : {
-                [`flags.${MODULE_ID}.liveRotation`]: update.rotation,
-                [`flags.${MODULE_ID}.sessionId`]: update.sessionId
-            };
+            : {};
 
         // Продлеваем только срок уже существующей блокировки, не перезаписывая
         // userId и sessionId. Поэтому долгое вращение не потеряет владельца.
