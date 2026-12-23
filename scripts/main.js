@@ -111,6 +111,30 @@ let inertiaLastTime = null;
 // --------------------------------------------------
 
 let soundTemplate = null;
+
+// Готовые аудиоэлементы для щелчков. Раньше на каждый щелчок создавался новый
+// элемент; теперь берём свободный из пула и создаём новый, только если все
+// заняты. Пул пересоздаётся при смене скина.
+let soundPool = [];
+
+// Центр штурвала на экране, запомненный в момент захвата. Во время вращения
+// штурвал не двигается, а измерять его на каждое движение мыши дорого:
+// браузеру приходится пересчитывать раскладку страницы.
+let rotationCenter = null;
+
+// Номер запланированного кадра для обновления таблички и журнала.
+// Мышь присылает события чаще, чем обновляется экран (у игровых мышей — до
+// 1000 раз в секунду), поэтому текст перерисовываем не чаще раза за кадр.
+let odometerRenderFrame = null;
+
+// Форматтеры чисел по ключу «язык|знаки после запятой». Intl.NumberFormat
+// создавать дорого, а нужно их всего несколько штук.
+const numberFormatters = new Map();
+
+// Журнал, нарисованный в прошлый раз: порядок игроков и ячейки с пробегом.
+// Пока порядок тот же, меняем только текст пробега и не пересобираем журнал.
+let leaderboardOrder = null;
+let leaderboardDistanceCells = [];
 let soundAccumulator = 0;
 let lastSoundTime = 0;
 
@@ -397,7 +421,7 @@ function toggleWheel() {
     odometerElement.addEventListener("click", () => {
         const hidden = leaderboardElement.style.display === "none";
         leaderboardElement.style.display = hidden ? "block" : "none";
-        renderOdometer();
+        renderOdometerNow();
     });
 
     // Отдельный span для цифр: при обновлении меняем только его текст,
@@ -409,7 +433,7 @@ function toggleWheel() {
     // Сначала собираем структуру элементов, затем добавляем её на страницу.
     wheelElement.append(wheelBodyElement, handleElement, resizeElement, odometerElement);
     document.body.appendChild(wheelElement);
-    renderOdometer();
+    renderOdometerNow();
 
     // Pointer Events одинаково работают с мышью, пером и сенсорным экраном.
     wheelBodyElement.addEventListener("pointerdown", beginRotation);
@@ -430,7 +454,11 @@ function closeWheel() {
     odometerElement = null;
     odometerTextElement = null;
     leaderboardElement = null;
+    // Новый штурвал — новый журнал: старые ячейки больше не на странице.
+    leaderboardOrder = null;
+    leaderboardDistanceCells = [];
     soundTemplate = null;
+    soundPool = [];
     soundAccumulator = 0;
     wheelVelocity = 0;
 }
@@ -484,7 +512,8 @@ function beginRotation(event) {
     }
 
     // atan2 возвращает угол луча от центра штурвала к указателю в радианах.
-    const { centerX, centerY } = getWheelCenter();
+    rotationCenter = getWheelCenter();
+    const { centerX, centerY } = rotationCenter;
     lastAngle = Math.atan2(event.clientY - centerY, event.clientX - centerX);
     wheelBodyElement.style.cursor = "grabbing";
     // Захват указателя продолжает присылать события даже за границами элемента.
@@ -632,7 +661,7 @@ function resizeWheel(event) {
 }
 
 function rotateWheel(event) {
-    const { centerX, centerY } = getWheelCenter();
+    const { centerX, centerY } = rotationCenter ?? getWheelCenter();
     const angle = Math.atan2(event.clientY - centerY, event.clientX - centerX);
     // Разница углов показывает, насколько повернулся указатель с прошлого
     // события. normalizeRadians исправляет скачок между -180° и +180°.
@@ -697,6 +726,7 @@ function finishInteraction(allowInertia) {
 
     interactionMode = null;
     activePointerId = null;
+    rotationCenter = null;
     activeToken = null;
     activeTokenRotation = null;
     lastAngle = null;
@@ -999,6 +1029,7 @@ function abortLocalRotationForPilotLock() {
 
     interactionMode = null;
     activePointerId = null;
+    rotationCenter = null;
     activeToken = null;
     activeTokenRotation = null;
     lastAngle = null;
@@ -1129,8 +1160,9 @@ function addSoundMovement(deltaDegrees) {
     lastSoundTime = now;
     soundAccumulator %= SOUND_STEP;
 
-    // Новый экземпляр позволяет следующему щелчку начаться до конца предыдущего.
-    const clickSound = soundTemplate.cloneNode();
+    // Свободный элемент позволяет следующему щелчку начаться до конца предыдущего.
+    const clickSound = getFreeSound();
+    clickSound.currentTime = 0;
     clickSound.volume = SOUND_VOLUME_MIN + Math.random() * SOUND_VOLUME_RANGE;
     clickSound.play().catch(() => {});
 }
@@ -1256,11 +1288,20 @@ function formatDistance(degrees) {
     // Intl.NumberFormat ставит разделители по языку Foundry: «1 234,5» для
     // русского, «1,234.5» для английского. Одинаковое число знаков после
     // запятой не даёт цифрам дёргаться во время вращения.
-    const formatter = new Intl.NumberFormat(game.i18n.lang, {
-        minimumFractionDigits: step.digits,
-        maximumFractionDigits: step.digits
-    });
-    return formatWithUnit(formatter.format(meters / step.factor), step.unit);
+    return formatWithUnit(getNumberFormatter(step.digits).format(meters / step.factor), step.unit);
+}
+
+function getNumberFormatter(digits) {
+    const key = `${game.i18n.lang}|${digits}`;
+    let formatter = numberFormatters.get(key);
+    if (!formatter) {
+        formatter = new Intl.NumberFormat(game.i18n.lang, {
+            minimumFractionDigits: digits,
+            maximumFractionDigits: digits
+        });
+        numberFormatters.set(key, formatter);
+    }
+    return formatter;
 }
 
 function formatWithUnit(value, unit) {
@@ -1275,6 +1316,16 @@ function formatWithUnit(value, unit) {
 }
 
 function renderOdometer() {
+    // Планируем перерисовку на ближайший кадр. Сколько бы раз за кадр её ни
+    // попросили, выполнится она один раз.
+    if (odometerRenderFrame !== null) return;
+    odometerRenderFrame = requestAnimationFrame(() => {
+        odometerRenderFrame = null;
+        renderOdometerNow();
+    });
+}
+
+function renderOdometerNow() {
     if (!odometerElement) return;
 
     odometerTextElement.textContent = formatDistance(getOdometerDegrees(game.user));
@@ -1288,6 +1339,23 @@ function renderLeaderboard() {
         .map((user) => ({ user, degrees: getOdometerDegrees(user) }))
         .filter(({ degrees }) => degrees > 0)
         .sort((a, b) => b.degrees - a.degrees);
+
+    // Быстрый путь — во время вращения он срабатывает почти всегда: те же игроки
+    // в том же порядке. Меняем только текст пробега. Высота журнала при этом
+    // не меняется, поэтому и сторону раскрытия пересчитывать не нужно.
+    // Имя тоже входит в ключ: если игрок переименовался, журнал пересоберётся.
+    const order = sailors.map(({ user }) => `${user.id}:${user.name}`).join("|");
+    if (order === leaderboardOrder && leaderboardElement.isConnected) {
+        sailors.forEach(({ degrees }, index) => {
+            const text = formatDistance(degrees);
+            const cell = leaderboardDistanceCells[index];
+            // Не трогаем DOM, если текст не изменился.
+            if (cell.textContent !== text) cell.textContent = text;
+        });
+        return;
+    }
+    leaderboardOrder = order;
+    leaderboardDistanceCells = [];
 
     // Имена вставляем через textContent, а не innerHTML: имя пользователя —
     // произвольный текст, и в нём не должна выполняться разметка.
@@ -1331,6 +1399,7 @@ function renderLeaderboard() {
         distance.textContent = formatDistance(degrees);
         // marginLeft: auto прижимает пробег к правому краю строки.
         Object.assign(distance.style, { marginLeft: "auto", paddingLeft: "12px", whiteSpace: "nowrap" });
+        leaderboardDistanceCells.push(distance);
 
         row.append(place, name, distance);
         leaderboardElement.appendChild(row);
@@ -1456,6 +1525,19 @@ function loadSkinSound() {
     // cloneNode, чтобы быстрые щелчки могли звучать одновременно.
     soundTemplate = new Audio(getSkinSoundPath());
     soundTemplate.preload = "auto";
+    soundPool = [];
+}
+
+function getFreeSound() {
+    // Свободен элемент, который не играет: ещё не запускался или уже доиграл.
+    let sound = soundPool.find((entry) => entry.paused || entry.ended);
+    if (!sound) {
+        // Все заняты — щелчки идут чаще, чем длится звук. Добавляем ещё один.
+        // Пул растёт только до нужного размера: обычно хватает 5–6 элементов.
+        sound = soundTemplate.cloneNode();
+        soundPool.push(sound);
+    }
+    return sound;
 }
 
 function getSkinLabel(skin) {

@@ -2,7 +2,7 @@
   "id": "ship-wheel",
   "title": "Ship Wheel",
   "description": "Take the helm! An interactive ship wheel that steers a token: spin it to turn the ship, track your crew's mileage in the Helmsmen's Logbook, and pick a wheel skin.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "authors": [
     {
       "name": "SnowKorshun",
